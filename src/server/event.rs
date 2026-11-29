@@ -345,20 +345,31 @@ impl SurfaceEvents {
             update_surface_viewport(&state.world, state.world.query_one(target).unwrap());
         }
 
-        let (surface, attach, callback) = state
+        let (surface, attach, committed, callback) = state
             .world
             .query_one_mut::<(
                 &client::wl_surface::WlSurface,
                 Option<&SurfaceAttach>,
+                Option<&UnconfiguredCommit>,
                 Option<&WlCallback>,
             )>(target)
             .unwrap();
 
         let mut cmd = CommandBuffer::new();
 
-        if let Some(SurfaceAttach { buffer, x, y }) = attach {
+        if let Some(SurfaceAttach {
+            buffer,
+            server_buffer,
+            x,
+            y,
+        }) = attach
+        {
             surface.attach(buffer.as_ref(), *x, *y);
+            if let Some(committed) = committed {
+                committed.release_if_replaced_by(server_buffer.as_ref());
+            }
             cmd.remove_one::<SurfaceAttach>(target);
+            cmd.remove_one::<UnconfiguredCommit>(target);
         }
         if let Some(cb) = callback {
             surface.frame(&state.qh, cb.clone());

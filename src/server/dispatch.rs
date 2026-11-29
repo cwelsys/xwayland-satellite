@@ -103,6 +103,7 @@ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
                 if buffer.is_none() {
                     trace!("xwayland attached null buffer to {client:?}");
                 }
+                let server_buffer = buffer.clone();
                 let buffer = buffer.as_ref().map(|b| {
                     let entity: Entity = b.data().copied().unwrap();
                     state
@@ -115,7 +116,15 @@ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
                     client.attach(buffer.as_deref(), x, y);
                 } else {
                     let buffer = buffer.as_deref().cloned();
-                    cmd.insert(*entity, (SurfaceAttach { buffer, x, y },));
+                    cmd.insert(
+                        *entity,
+                        (SurfaceAttach {
+                            buffer,
+                            server_buffer,
+                            x,
+                            y,
+                        },),
+                    );
                 }
             }
             Request::<WlSurface>::DamageBuffer {
@@ -139,9 +148,24 @@ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
             Request::<WlSurface>::Commit => {
                 if configured {
                     client.commit();
+                } else if let Some(attach) = data.get::<&SurfaceAttach>() {
+                    if let Some(committed) = data.get::<&UnconfiguredCommit>() {
+                        committed.release_if_replaced_by(attach.server_buffer.as_ref());
+                    }
+                    match &attach.server_buffer {
+                        Some(buffer) => {
+                            cmd.insert(*entity, (UnconfiguredCommit(buffer.clone()),));
+                        }
+                        None => cmd.remove_one::<UnconfiguredCommit>(*entity),
+                    }
                 }
             }
             Request::<WlSurface>::Destroy => {
+                if let Some(committed) = data.get::<&UnconfiguredCommit>() {
+                    committed.release_if_replaced_by(None);
+                }
+                cmd.remove_one::<SurfaceAttach>(*entity);
+                cmd.remove_one::<UnconfiguredCommit>(*entity);
                 if !data.has::<x::Window>() {
                     cmd.despawn(*entity);
                 }

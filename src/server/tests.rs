@@ -3372,3 +3372,171 @@ fn decorations_max_height_int_max() {
 /// See Pointer::handle_event for an explanation.
 #[test]
 fn popup_pointer_motion_workaround() {}
+
+struct UnconfiguredSurface {
+    f: TestFixture<FakeXConnection>,
+    surface: TestObject<WlSurface>,
+    id: testwl::SurfaceId,
+    first: TestObject<WlBuffer>,
+    second: TestObject<WlBuffer>,
+}
+
+impl UnconfiguredSurface {
+    fn new() -> Self {
+        let (mut f, comp) = TestFixture::new_with_compositor();
+        let window = Window::new(1);
+        let (second, _) = comp.create_surface();
+        let (first, surface) = comp.create_surface();
+        let data = WindowData {
+            mapped: true,
+            dims: WindowDims {
+                x: 0,
+                y: 0,
+                width: 50,
+                height: 50,
+            },
+            fullscreen: false,
+        };
+        f.new_window(window, false, data);
+        f.map_window(&comp, window, &surface.obj, &first);
+        f.run();
+        let id = f.check_new_surface();
+        Self {
+            f,
+            surface,
+            id,
+            first,
+            second,
+        }
+    }
+
+    fn attach(&self, buffer: Option<&TestObject<WlBuffer>>) {
+        self.surface
+            .send_request(Req::<WlSurface>::Attach {
+                buffer: buffer.map(|b| b.obj.clone()),
+                x: 0,
+                y: 0,
+            })
+            .unwrap();
+    }
+
+    fn commit(&self) {
+        self.surface
+            .send_request(Req::<WlSurface>::Commit {})
+            .unwrap();
+    }
+
+    fn configure(&mut self) {
+        self.f
+            .testwl
+            .configure_toplevel(self.id, 100, 100, vec![xdg_toplevel::State::Activated]);
+        self.run();
+    }
+
+    fn run(&mut self) {
+        self.f.run();
+        self.f.run();
+    }
+
+    #[track_caller]
+    fn assert_releases(&self, first: usize, second: usize) {
+        let count = |buffer: &TestObject<WlBuffer>| {
+            buffer
+                .data
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| matches!(e, Ev::<WlBuffer>::Release))
+                .count()
+        };
+        assert_eq!((count(&self.first), count(&self.second)), (first, second));
+    }
+}
+
+#[test]
+fn unconfigured_commit_is_not_released() {
+    let mut s = UnconfiguredSurface::new();
+    s.commit();
+    s.run();
+    s.configure();
+    s.assert_releases(0, 0);
+}
+
+#[test]
+fn unconfigured_replaced_commit_is_released() {
+    let mut s = UnconfiguredSurface::new();
+    s.commit();
+    s.attach(Some(&s.second));
+    s.run();
+    s.assert_releases(0, 0);
+    s.commit();
+    s.run();
+    s.assert_releases(1, 0);
+    s.configure();
+    s.assert_releases(1, 0);
+}
+
+#[test]
+fn unconfigured_replaced_attach_is_not_released() {
+    let mut s = UnconfiguredSurface::new();
+    s.attach(Some(&s.second));
+    s.commit();
+    s.run();
+    s.configure();
+    s.assert_releases(0, 0);
+}
+
+#[test]
+fn unconfigured_recommit_of_same_buffer_is_not_released() {
+    let mut s = UnconfiguredSurface::new();
+    s.commit();
+    s.attach(Some(&s.first));
+    s.commit();
+    s.run();
+    s.configure();
+    s.assert_releases(0, 0);
+}
+
+#[test]
+fn unconfigured_null_commit_releases() {
+    let mut s = UnconfiguredSurface::new();
+    s.commit();
+    s.attach(None);
+    s.commit();
+    s.run();
+    s.assert_releases(1, 0);
+}
+
+#[test]
+fn unconfigured_commit_released_when_configure_takes_newer_attach() {
+    let mut s = UnconfiguredSurface::new();
+    s.commit();
+    s.attach(Some(&s.second));
+    s.run();
+    s.configure();
+    s.assert_releases(1, 0);
+}
+
+#[test]
+fn unconfigured_commit_released_on_surface_destroy() {
+    let mut s = UnconfiguredSurface::new();
+    s.commit();
+    s.run();
+    s.surface.obj.destroy();
+    s.run();
+    s.assert_releases(1, 0);
+}
+
+#[test]
+fn unconfigured_destroyed_buffer_can_be_replaced() {
+    let mut s = UnconfiguredSurface::new();
+    s.commit();
+    s.run();
+    s.first.obj.destroy();
+    s.attach(Some(&s.second));
+    s.commit();
+    s.run();
+    s.configure();
+    s.assert_releases(0, 0);
+}

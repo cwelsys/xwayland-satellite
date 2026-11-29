@@ -69,8 +69,8 @@ use wayland_server::{
     Client, DisplayHandle, Resource, WEnum,
     backend::GlobalId,
     protocol::{
-        wl_callback::WlCallback, wl_compositor::WlCompositor, wl_output::WlOutput, wl_shm::WlShm,
-        wl_surface::WlSurface,
+        wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor,
+        wl_output::WlOutput, wl_shm::WlShm, wl_surface::WlSurface,
     },
 };
 use wl_drm::{client::wl_drm::WlDrm as WlDrmClient, server::wl_drm::WlDrm as WlDrmServer};
@@ -180,8 +180,19 @@ impl WindowData {
     }
 }
 
+struct UnconfiguredCommit(WlBuffer);
+
+impl UnconfiguredCommit {
+    fn release_if_replaced_by(&self, buffer: Option<&WlBuffer>) {
+        if buffer != Some(&self.0) && self.0.is_alive() {
+            self.0.release();
+        }
+    }
+}
+
 struct SurfaceAttach {
     buffer: Option<client::wl_buffer::WlBuffer>,
+    server_buffer: Option<WlBuffer>,
     x: i32,
     y: i32,
 }
