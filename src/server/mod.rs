@@ -1437,10 +1437,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
             if window_data.attrs.role.is_popup() {
                 popup_for = self.last_hovered.or(self.last_focused_toplevel);
                 if popup_for.is_none() {
-                    warn!(
-                        "window for {:?} marked popup but no parent; making toplevel",
-                        surface.id()
-                    );
+                    warn!("{window:?} marked popup but no parent; making toplevel");
                 }
             }
             splash = window_data.attrs.role == WindowRole::Splash;
