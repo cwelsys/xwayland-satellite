@@ -216,6 +216,8 @@ impl super::XConnection for FakeXConnection {
 
     #[track_caller]
     fn set_window_dims(&mut self, window: Window, state: super::PendingSurfaceState) -> bool {
+        assert!(state.width > 0);
+        assert!(state.height > 0);
         self.window_mut(window).dims = WindowDims {
             x: state.x as _,
             y: state.y as _,
@@ -1432,6 +1434,13 @@ fn window_group_properties() {
 #[test]
 fn splash_window_fixed_size() {
     let (mut f, comp) = TestFixture::new_with_compositor();
+
+    let (_, output) = f.new_output(0, 0);
+    output.scale(2);
+    output.done();
+    f.run();
+    f.run();
+
     let splash = Window::new(1);
     let (buffer, surface) = comp.create_surface();
     let dims = WindowDims {
@@ -1454,8 +1463,8 @@ fn splash_window_fixed_size() {
     let id = f.testwl.last_created_surface_id().unwrap();
     let data = f.testwl.get_surface_data(id).unwrap();
     let toplevel = data.toplevel();
-    assert_eq!(toplevel.min_size, Some(testwl::Vec2 { x: 400, y: 300 }));
-    assert_eq!(toplevel.max_size, Some(testwl::Vec2 { x: 400, y: 300 }));
+    assert_eq!(toplevel.min_size, Some(testwl::Vec2 { x: 200, y: 150 }));
+    assert_eq!(toplevel.max_size, Some(testwl::Vec2 { x: 200, y: 150 }));
 }
 
 trait SelectionTest {
@@ -2539,12 +2548,8 @@ fn scaled_output_small_popup() {
 
     let (_, popup_id) = f.create_popup(&comp, builder);
     f.testwl.move_surface_to_output(popup_id, &output);
+    // Dimensions are asserted positive in set_window_dims
     f.run();
-
-    let dims = f.connection().window(popup).dims;
-
-    assert!(dims.width > 0);
-    assert!(dims.height > 0);
 }
 
 #[test]
@@ -2593,9 +2598,6 @@ fn fractional_scale_small_popup() {
         .check_size_and_pos(false);
 
     let (_, popup_id) = f.create_popup(&comp, builder);
-    let dims = f.connection().window(popup).dims;
-    assert!(dims.width > 0);
-    assert!(dims.height > 0);
 
     let data = f
         .testwl
@@ -2627,6 +2629,32 @@ fn fractional_scale_small_popup() {
         .expect("Missing popup data");
     let pos = &data.popup().positioner_state;
     assert_eq!(pos.size.unwrap(), testwl::Vec2 { x: 2, y: 1 });
+}
+
+#[test]
+fn reconfigure_dimensions_never_zero() {
+    let mut f = TestFixture::new_pre_connect(|testwl| {
+        testwl.enable_fractional_scale();
+    });
+    let comp = f.compositor();
+
+    let (_, output) = f.new_output(0, 0);
+    let toplevel = Window::new(1);
+    let (_, toplevel_id) = f.create_toplevel(&comp, toplevel);
+    let data = f.testwl.get_surface_data(toplevel_id).unwrap();
+    let fractional = data
+        .fractional
+        .as_ref()
+        .expect("Missing fracitonal scale data");
+    fractional.preferred_scale(30); // 0.25 scale
+
+    f.testwl.move_surface_to_output(toplevel_id, &output);
+    f.run();
+    f.run();
+
+    f.testwl.configure_toplevel(toplevel_id, 1, 1, vec![]);
+    // Dimensions are asserted positive in set_window_dims
+    f.run();
 }
 
 #[test]
@@ -2669,11 +2697,6 @@ fn toplevel_size_limits_scaled() {
     f.run();
 
     let id = f.check_new_surface();
-    f.testwl.configure_toplevel(id, 50, 50, vec![]);
-    f.run();
-
-    f.testwl.move_surface_to_output(id, &output);
-    f.run();
 
     let data = f.testwl.get_surface_data(id).unwrap();
     let toplevel = data.toplevel();
