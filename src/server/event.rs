@@ -767,12 +767,10 @@ impl Event for client::wl_pointer::Event {
                 if !handle_pending_enter(target, state, "click") {
                     return;
                 }
-                let mut cmd = CommandBuffer::new();
-
-                let Ok(mut query) =
+                let Ok((server, seat, current_surface)) =
                     state
                         .world
-                        .query_one::<(&WlPointer, &client::wl_seat::WlSeat, &CurrentSurface)>(
+                        .query_one_mut::<(&WlPointer, &client::wl_seat::WlSeat, &CurrentSurface)>(
                             target,
                         )
                 else {
@@ -780,7 +778,7 @@ impl Event for client::wl_pointer::Event {
                     return;
                 };
 
-                let (server, seat, current_surface) = query.get().unwrap();
+                let mut cmd = CommandBuffer::new();
 
                 // from linux/input-event-codes.h
                 mod button_codes {
@@ -797,7 +795,6 @@ impl Event for client::wl_pointer::Event {
                         CurrentSurface::Decoration(parent) => {
                             let seat = seat.clone();
                             let parent = *parent;
-                            drop(query);
                             decoration::handle_pointer_click(state, parent, &seat, serial);
                             return;
                         }
@@ -805,7 +802,6 @@ impl Event for client::wl_pointer::Event {
                 }
 
                 server.button(serial, time, button, convert_wenum(button_state));
-                drop(query);
                 cmd.run_on(&mut state.world);
             }
             _ => {
